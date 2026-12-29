@@ -112,4 +112,24 @@ describe('results tree keyboard access', () => {
         expect(count.tabIndex).toBe(-1);
         expect(count.textContent).toBe('3');
     });
+
+    it('renders folders named like Object.prototype members', () => {
+        state.docDataCache['blob:proto'] = {
+            name: 'P.pdf',
+            folder: '__proto__/constructor/toString',
+            fullPath: '__proto__/constructor/toString/P.pdf',
+            counts: {},
+            url: 'blob:proto',
+            type: 'pdf',
+        };
+
+        // A plain {} child map read `children['__proto__']` as the prototype and
+        // then crashed on `current.docs.push`.
+        expect(() => renderResultsArea()).not.toThrow();
+        const labels = [...document.querySelectorAll('.folder')].map((el) => el.getAttribute('aria-label'));
+        expect(labels).toContain('__proto__');
+        expect(labels).toContain('constructor');
+        expect(labels).toContain('toString');
+        expect(dom.resultsArea.textContent).toContain('P.pdf');
+    });
 });

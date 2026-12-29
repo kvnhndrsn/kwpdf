@@ -311,6 +311,7 @@ export interface AppFunctions {
     teardownPdf(): void;
     isPageRendered(pageNum: number): boolean;
     renderPageNow(pageNum: number, forceScale?: number | null): Promise<void>;
+    tryApplyCachedRaster?(pageNum: number): Promise<void>;
     setZoom(newScale: number, force?: boolean): void;
     startPrerender(): void;
     rebuildTextLayers(): void;

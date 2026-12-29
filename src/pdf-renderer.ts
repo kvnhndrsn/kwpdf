@@ -57,6 +57,9 @@ const VIRTUAL_PAGE_CHUNK = 50;
 const PRERENDER_RADIUS = 5;
 // Drop canvases/text layers for pages this far from the current page.
 const EVICT_RADIUS = 30;
+// Pages evicted while carrying measurement/callout overlays; the next render
+// of the page asks the measure module to draw them again.
+const pagesNeedingOverlayRestore = new Set<number>();
 
 function promiseMapConcurrent(items, fn, concurrency) {
     const results = [];
@@ -117,6 +120,7 @@ export function teardownPdf() {
     state.renderedPages.clear();
     state.renderedScales = {};
     state.pageHeights = {};
+    pagesNeedingOverlayRestore.clear();
 }
 
 export async function setupVirtualPages() {
@@ -350,6 +354,10 @@ function evictDistantPages(keep: Set<number>) {
             } catch (e) {}
             textLayers.delete(pageNum);
         }
+        // Measurements and callouts live in a `.measure-layer` inside the page
+        // element, so wiping the element removes them. Remember the page so
+        // the next render redraws its overlays.
+        if (el.querySelector('.measure-layer')?.childElementCount) pagesNeedingOverlayRestore.add(pageNum);
         el.querySelector('.textLayer')?.remove();
         el.innerHTML = '';
         el.className = 'page-placeholder';
@@ -357,6 +365,13 @@ function evictDistantPages(keep: Set<number>) {
         state.renderedPages.delete(pageNum);
         delete state.renderedScales[pageNum];
     }
+}
+
+/** Redraw measurement/callout overlays on a page that was evicted and is now
+ *  rendered again. Coalesced by the measure module's own rAF. */
+function restoreEvictedOverlays(pageNum: number): void {
+    if (!pagesNeedingOverlayRestore.delete(pageNum)) return;
+    fn.refreshAllMeasurements();
 }
 
 // ── the single coordinator ──
@@ -454,13 +469,14 @@ async function tryCachedRaster(
     dpr: number,
     generation: number,
     token: any,
+    preloaded?: any,
 ): Promise<boolean> {
     if (typeof createImageBitmap !== 'function') return false;
 
     const key = rasterKeyFor(pageNum, renderScale, dpr);
     if (!key) return false;
 
-    const entry = await readRaster(key);
+    const entry = preloaded !== undefined ? preloaded : await readRaster(key);
     if (!entry) return false;
     if (!isCurrentGeneration(generation) || renderTokens.get(pageNum) !== token) return false;
 
@@ -498,6 +514,46 @@ async function tryCachedRaster(
     state.renderedPages.add(pageNum);
     state.renderedScales[pageNum] = Math.max(state.renderedScales[pageNum] || 0, renderScale);
     return true;
+}
+
+/**
+ * Swap an already-painted page to its cached bitmap once the document's content
+ * key arrives after the first paint. A miss leaves the existing canvas alone.
+ */
+export async function tryApplyCachedRaster(pageNum: number): Promise<void> {
+    if (!state.pdfDoc) return;
+    const el = document.getElementById('page-' + pageNum);
+    if (!el || !el.isConnected) return;
+    const existing = el.querySelector('canvas');
+    if (!existing || existing.dataset.rasterCached === '1') return;
+
+    const renderScale = state.currentScale;
+    const dprCaps = { quality: 99, medium: 1.5, fast: 1.0 };
+    const dpr = Math.min(window.devicePixelRatio || 1, dprCaps[state.renderQuality] || 99);
+    const key = rasterKeyFor(pageNum, renderScale, dpr);
+    if (!key) return;
+
+    const generation = state.docGeneration;
+    const page = await state.pdfDoc.getPage(pageNum).catch(() => null);
+    if (!page || !isCurrentGeneration(generation)) return;
+    const vp1 = page.getViewport({ scale: 1.0 });
+
+    const entry = await readRaster(key);
+    if (!entry || !isCurrentGeneration(generation)) return;
+
+    const token = {};
+    renderTokens.set(pageNum, token);
+    try {
+        if (await tryCachedRaster(el, pageNum, vp1, renderScale, dpr, generation, token, entry)) {
+            if (state.textPageCache[pageNum]) {
+                requestAnimationFrame(() => buildTextLayer(el, pageNum));
+                if (state.searchResults.length > 0) scheduleIdle(() => fn.renderHighlightsForPage(pageNum));
+            }
+            restoreEvictedOverlays(pageNum);
+        }
+    } finally {
+        if (renderTokens.get(pageNum) === token) renderTokens.delete(pageNum);
+    }
 }
 
 /** How long a page has to stay put before its bitmap is worth encoding. */
@@ -612,6 +668,7 @@ export async function renderPageNow(pageNum: number, forceScale: number = null) 
                     scheduleIdle(() => fn.renderHighlightsForPage(pageNum));
                 }
             }
+            restoreEvictedOverlays(pageNum);
             return;
         }
 
@@ -669,6 +726,7 @@ export async function renderPageNow(pageNum: number, forceScale: number = null) 
         }
 
         scheduleRasterStore(canvas, pageNum, renderScale, dpr, generation);
+        restoreEvictedOverlays(pageNum);
 
         // Fire-and-forget text content fetch for text layer & highlights.
         // On resolve, rebuild text layer & highlights if page is still displayed.
@@ -719,10 +777,16 @@ export async function renderPageNow(pageNum: number, forceScale: number = null) 
             console.warn('Render error:', (err as Error).message);
             const pe = document.getElementById('page-' + pageNum);
             if (pe) {
-                pe.innerHTML =
-                    '<div class="page-error" style="padding:20px;text-align:center;color:var(--grey-500)">Render error: ' +
-                    (err as Error).message +
-                    '</div>';
+                // Built as DOM nodes so a pdf.js error message containing markup
+                // is displayed as text, not injected into the page.
+                const box = document.createElement('div');
+                box.className = 'page-error';
+                box.style.padding = '20px';
+                box.style.textAlign = 'center';
+                box.style.color = 'var(--grey-500)';
+                box.textContent = 'Render error: ' + (err as Error).message;
+                pe.innerHTML = '';
+                pe.appendChild(box);
             }
         }
     } finally {

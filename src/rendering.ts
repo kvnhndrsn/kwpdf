@@ -170,13 +170,18 @@ export function renderNoMatchCard(fileName, url, file) {
 }
 
 function buildTreeData() {
-    const root = { name: '', children: {}, docs: [] };
+    // Null-prototype child maps: folder names come from ZIP entries and disk, so
+    // `__proto__`, `constructor` or `toString` are legal folder names and must be
+    // ordinary keys — on a plain object they either set the prototype or read as
+    // an inherited function and crash the tree.
+    const makeNode = (name) => ({ name, children: Object.create(null), docs: [] });
+    const root = makeNode('');
     Object.values(state.docDataCache).forEach((doc) => {
         const folder = doc.folder || '';
         const parts = folder ? folder.split('/').filter(Boolean) : [];
         let current = root;
         for (const part of parts) {
-            if (!current.children[part]) current.children[part] = { name: part, children: {}, docs: [] };
+            if (!current.children[part]) current.children[part] = makeNode(part);
             current = current.children[part];
         }
         current.docs.push(doc);

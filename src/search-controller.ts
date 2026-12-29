@@ -40,6 +40,9 @@ export function searchTextPages(
     totalPages: number,
     query: string,
 ): RawSearchResult[] {
+    // An empty query would build a zero-length regex that `exec` never advances
+    // past, looping forever.
+    if (!query) return [];
     const revision = cacheRevision(textPageCache, totalPages);
     let byQuery = queryResultCache.get(textPageCache as object);
     if (byQuery) {

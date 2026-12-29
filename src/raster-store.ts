@@ -146,23 +146,40 @@ function openDb(): Promise<IDBDatabase | null> {
     });
 }
 
-/** Read one bitmap. Resolves null for every kind of miss, including errors. */
+/**
+ * Read one bitmap. Resolves null for every kind of miss, including errors.
+ * A hit refreshes `savedAt`, so eviction stays least-recently-used rather than
+ * first-in-first-out.
+ */
 export async function readRaster(key: string | null | undefined): Promise<StoredRaster | null> {
     if (!key) return null;
     const db = await openDb();
     if (!db) return null;
 
     return new Promise((resolve) => {
+        let hit: StoredRaster | null = null;
         try {
-            const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
+            const transaction = db.transaction(STORE, 'readwrite');
+            const store = transaction.objectStore(STORE);
+            const request = store.get(key);
             request.onsuccess = () => {
-                db.close();
-                resolve(validRasterEntry(request.result));
+                const entry = validRasterEntry(request.result);
+                if (!entry) return;
+                entry.savedAt = Date.now();
+                try {
+                    store.put(entry);
+                } catch {
+                    // The hit is still usable if the touch write fails.
+                }
+                hit = entry;
             };
-            request.onerror = () => {
+            const finish = () => {
                 db.close();
-                resolve(null);
+                resolve(hit);
             };
+            transaction.oncomplete = finish;
+            transaction.onerror = finish;
+            transaction.onabort = finish;
         } catch {
             db.close();
             resolve(null);

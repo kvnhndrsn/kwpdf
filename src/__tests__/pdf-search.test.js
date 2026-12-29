@@ -11,6 +11,7 @@ import {
     precomputePrefix,
     precomputeRemaining,
     isIndexing,
+    cancelIndexing,
 } from '../pdf-search';
 import { state } from '../state';
 import { setKeywords } from '../cross';
@@ -431,6 +432,40 @@ describe('precomputePrefix', () => {
         // Earlier keyword matches are still recorded — they are not skipped.
         expect(state.searchCache.alpha).toHaveLength(2);
     });
+
+    it('does not duplicate earlier matches when the budget expires before the requested keyword', async () => {
+        setKeywords(['alpha', 'beta']);
+        clearKeywordRegexCache();
+        state.totalPages = 4;
+        state.textPageCache[1] = cachePage('alpha one');
+        state.textPageCache[2] = cachePage('alpha two');
+        state.textPageCache[3] = cachePage('beta three');
+        state.textPageCache[4] = cachePage('beta four');
+
+        // The prefix scans pages 1-2 for alpha, then runs out of budget before
+        // beta matches on page 3. The rest of the pages are scanned next; the
+        // pages already scanned must not be counted a second time.
+        const { needsTail } = await precomputePrefix({ preferredKeyword: 'beta', budgetMs: 0 });
+
+        expect(needsTail).toBe(false);
+        expect(state.searchDeduplicated).toBe(true);
+        expect(state.searchCache.alpha.map((r) => r.page)).toEqual([1, 2]);
+        expect(state.searchCache.beta.map((r) => r.page)).toEqual([3, 4]);
+    });
+
+    it('does not duplicate matches when the requested keyword never appears', async () => {
+        setKeywords(['alpha', 'beta']);
+        clearKeywordRegexCache();
+        state.totalPages = 3;
+        for (let p = 1; p <= 3; p++) state.textPageCache[p] = cachePage('alpha here');
+
+        const { needsTail } = await precomputePrefix({ preferredKeyword: 'beta', budgetMs: 0 });
+
+        expect(needsTail).toBe(false);
+        expect(state.searchDeduplicated).toBe(true);
+        expect(state.searchCache.alpha.map((r) => r.page)).toEqual([1, 2, 3]);
+        expect(state.searchCache.beta).toBeUndefined();
+    });
 });
 
 describe('precomputeRemaining', () => {
@@ -510,6 +545,72 @@ describe('precomputeRemaining', () => {
         expect(state.searchCache.alpha).toHaveLength(1);
     });
 
+    it('finishes indexing a second document opened while the first tail is running', async () => {
+        // Document A: prefix lands on page 1, then its tail suspends on page 2
+        // waiting for a slow page fetch.
+        state.totalPages = 3;
+        state.textPageCache[1] = cachePage('alpha');
+        state.textPageCache[2] = cachePage('alpha');
+        state.textPageCache[2].items = null;
+        state.textPageCache[3] = cachePage('alpha');
+        let releaseA = null;
+        state.pdfDoc = {
+            getPage: () =>
+                new Promise((resolve) => {
+                    releaseA = () =>
+                        resolve({
+                            getTextContent: async () => ({
+                                items: [
+                                    {
+                                        str: 'alpha',
+                                        transform: [10, 0, 0, 10, 0, 100],
+                                        width: 30,
+                                        height: 10,
+                                    },
+                                ],
+                            }),
+                        });
+                }),
+        };
+
+        const first = await precomputePrefix({ budgetMs: 1000 });
+        expect(first.needsTail).toBe(true);
+        const aTail = precomputeRemaining();
+        // Let A's tail reach the slow fetch and park there.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(releaseA).not.toBeNull();
+
+        // Document B opens: new generation, fresh caches.
+        state.docGeneration++;
+        state.searchCache = Object.create(null);
+        state.searchDeduplicated = false;
+        state._gsPageCacheReady = false;
+        state.searchResults = [];
+        state.currentMatchIndex = -1;
+        state.activeKeyword = '';
+        state.totalPages = 2;
+        state.textPageCache = { 1: cachePage('alpha b'), 2: cachePage('alpha c') };
+        state.pdfDoc = null;
+
+        const second = await precomputePrefix({ budgetMs: 1000 });
+        expect(second.needsTail).toBe(true);
+        // A is still parked in its fetch, but it must not block B's tail.
+        await precomputeRemaining();
+
+        expect(state.searchDeduplicated).toBe(true);
+        expect(state._gsPageCacheReady).toBe(true);
+        expect(isIndexing()).toBe(false);
+        expect(state.searchCache.alpha.map((r) => r.page)).toEqual([1, 2]);
+
+        // The stale tail unwinds without touching document B's state.
+        releaseA();
+        await aTail;
+        expect(state.searchDeduplicated).toBe(true);
+        expect(state._gsPageCacheReady).toBe(true);
+        expect(isIndexing()).toBe(false);
+        expect(state.searchCache.alpha.map((r) => r.page)).toEqual([1, 2]);
+    });
+
     it('publishes completed counts for the open document', async () => {
         state.currentDocUrl = 'blob:doc';
         state.docDataCache['blob:doc'] = {
@@ -528,5 +629,95 @@ describe('precomputeRemaining', () => {
         await precomputeRemaining();
 
         expect(state.docDataCache['blob:doc'].counts.alpha).toBe(2);
+    });
+});
+
+describe('cancelIndexing', () => {
+    beforeEach(() => {
+        resetSearchState();
+        setKeywords(['alpha']);
+        clearKeywordRegexCache();
+    });
+
+    it('stops a running tail from appending or finishing the index', async () => {
+        state.totalPages = 3;
+        state.textPageCache[1] = cachePage('alpha');
+        state.textPageCache[2] = cachePage('alpha two');
+        state.textPageCache[2].items = null;
+        state.textPageCache[3] = cachePage('alpha three');
+        let release = null;
+        state.pdfDoc = {
+            getPage: () =>
+                new Promise((resolve) => {
+                    release = () =>
+                        resolve({
+                            getTextContent: async () => ({
+                                items: [
+                                    {
+                                        str: 'alpha two',
+                                        transform: [10, 0, 0, 10, 0, 100],
+                                        width: 50,
+                                        height: 10,
+                                    },
+                                ],
+                            }),
+                        });
+                }),
+        };
+
+        await precomputePrefix({ budgetMs: 1000 });
+        state.activeKeyword = 'alpha';
+        state.searchResults = [...state.searchCache.alpha];
+        const tail = precomputeRemaining();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(release).not.toBeNull();
+
+        // The keyword list changed while the tail waited on page 2.
+        cancelIndexing();
+        state.searchCache = Object.create(null);
+        state.searchDeduplicated = false;
+        state.activeKeyword = '';
+        state.searchResults = [];
+        expect(isIndexing()).toBe(false);
+
+        release();
+        await tail;
+
+        // The cancelled tail must not repopulate the cleared cache, publish a
+        // finished index, or leave the document marked as indexing.
+        expect(Object.keys(state.searchCache)).toEqual([]);
+        expect(state.searchResults).toEqual([]);
+        expect(state.searchDeduplicated).toBe(false);
+        expect(state._gsPageCacheReady).toBe(false);
+        expect(isIndexing()).toBe(false);
+
+        // A fresh index for the new keyword list can still start and finish.
+        setKeywords(['beta']);
+        clearKeywordRegexCache();
+        state.totalPages = 2;
+        state.textPageCache = { 1: cachePage('beta one'), 2: cachePage('beta two') };
+        state.pdfDoc = null;
+        await precomputePrefix({ budgetMs: 1000 });
+        await precomputeRemaining();
+        expect(state.searchDeduplicated).toBe(true);
+        expect(state.searchCache.beta.map((r) => r.page)).toEqual([1, 2]);
+    });
+
+    it('drops a pending cursor so the tail does not run', async () => {
+        state.totalPages = 3;
+        state.textPageCache[1] = cachePage('alpha');
+        state.textPageCache[2] = cachePage('alpha');
+        state.textPageCache[3] = cachePage('alpha');
+
+        const { needsTail } = await precomputePrefix({ budgetMs: 1000 });
+        expect(needsTail).toBe(true);
+        expect(isIndexing()).toBe(true);
+
+        cancelIndexing();
+        expect(isIndexing()).toBe(false);
+
+        await precomputeRemaining();
+        expect(state.searchCache.alpha.map((r) => r.page)).toEqual([1]);
+        expect(state.searchDeduplicated).toBe(false);
     });
 });

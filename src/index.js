@@ -38,6 +38,7 @@ register('setupVirtualPages', pdfRenderer.setupVirtualPages);
 register('teardownPdf', pdfRenderer.teardownPdf);
 register('isPageRendered', pdfRenderer.isPageRendered);
 register('renderPageNow', pdfRenderer.renderPageNow);
+register('tryApplyCachedRaster', pdfRenderer.tryApplyCachedRaster);
 register('setZoom', pdfRenderer.setZoom);
 register('startPrerender', pdfRenderer.startPrerender);
 register('rebuildTextLayers', pdfRenderer.rebuildTextLayers);
@@ -158,6 +159,13 @@ if ('serviceWorker' in navigator) {
             skipFirstClaim = false;
             return;
         }
+        // A reload discards the loaded library: scans, OCR runs and open callout
+        // edits live only in memory. Leave the update for the next visit and
+        // tell the user instead of reloading under them.
+        if (fileHandler.isScanRunning() || ocr.isOcrRunning() || measure.isEditingCallout()) {
+            if (dom.statusBar) dom.statusBar.textContent = 'A new version is ready — reload when you finish to update.';
+            return;
+        }
         window.location.reload();
     });
 }
@@ -178,6 +186,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     dom.keywordListSelect.addEventListener('change', () => {
         const listName = dom.keywordListSelect.value;
         if (keywords.switchKeywordList(listName)) {
+            // The open document's index belongs to the old list: stop it before
+            // clearing its cache so it cannot publish stale or partial counts.
+            pdfSearch.cancelIndexing();
             state.searchCache = createSearchCache();
             state.searchDeduplicated = false;
             ui.clearSearch();

@@ -8,6 +8,15 @@ describe('searchTextPages', () => {
         expect(result).toEqual([]);
     });
 
+    it('returns no results for an empty query without looping', () => {
+        const cache = {
+            1: { text: 'hello world', viewport: { width: 800, height: 600 }, items: null },
+        };
+        // A zero-length regex match never advances lastIndex: before the guard
+        // this call never returned.
+        expect(searchTextPages(cache, 1, '')).toEqual([]);
+    });
+
     it('finds matches across multiple pages', () => {
         const cache = {
             1: { text: 'hello world', viewport: { width: 800, height: 600 }, items: null },

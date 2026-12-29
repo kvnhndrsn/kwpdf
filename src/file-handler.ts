@@ -3,7 +3,8 @@ import * as dom from './dom';
 import { getKeywordRegex, normalizeKeywordMatch } from './keyword-regex';
 import { processTextContentAsync } from './pdf-search';
 import { estimatePagesSize, estimateTextEntrySize } from './cache-size';
-import { fn, pdfjsLib, JSZip, mammoth, KEYWORDS, basePath, whenKeywordsReady } from './cross';
+import { fn, pdfjsLib, JSZip, mammoth, KEYWORDS, whenKeywordsReady } from './cross';
+import { getDocumentOptions, isPasswordException } from './pdfjs-options';
 import { htmlToText } from './html-text';
 import { cacheKey, readStoredText, storePdfText, storeDocxText } from './text-store';
 
@@ -19,9 +20,7 @@ export const LEGACY_DOC_MESSAGE = "Legacy .doc isn't supported \u2014 save it as
  */
 export const PASSWORD_PROTECTED_MESSAGE = 'Skipped (password-protected)';
 
-export function isPasswordException(err) {
-    return err?.name === 'PasswordException';
-}
+export { isPasswordException };
 
 /** Encrypted files skipped in the batch scan currently running. */
 let passwordSkipped = 0;
@@ -323,13 +322,13 @@ export async function extractPdfText(arrayBuffer, fileName, id, file) {
         }
 
         const pdfData = new Uint8Array(arrayBuffer);
-        pdf = await pdfjsLib.getDocument({
-            data: pdfData,
-            ownerDocument: fakeDoc,
-            cMapUrl: basePath + 'cmaps/',
-            cMapPacked: true,
-            standardFontDataUrl: basePath + 'standard_fonts/',
-        }).promise;
+        // Shared decoder paths (cmaps, fonts, wasm, iccs) — see pdfjs-options.ts.
+        pdf = await pdfjsLib.getDocument(
+            getDocumentOptions({
+                data: pdfData,
+                ownerDocument: fakeDoc,
+            }),
+        ).promise;
         const numPages = pdf.numPages;
         const pageTextData = [];
 
@@ -805,6 +804,67 @@ async function traverseFileTree(item, fileList, baseDir = '') {
     }
 }
 
+const TOO_LARGE = Symbol('zip-entry-too-large');
+
+/** Thrown when a ZIP entry would decompress past its size limit. */
+export class ZipEntryTooLargeError extends Error {
+    constructor() {
+        super('ZIP entry too large');
+        this.name = 'ZipEntryTooLargeError';
+    }
+}
+
+/** Declared uncompressed size of a JSZip entry, or null when it is not a number. */
+export function zipEntryDeclaredSize(entry: any): number | null {
+    const size = entry?._data?.uncompressedSize;
+    return typeof size === 'number' && Number.isFinite(size) && size >= 0 ? size : null;
+}
+
+/**
+ * Extract one ZIP entry as a Blob, stopping once the decompressed bytes pass
+ * `limit`. `entry.async('blob')` decompresses the whole entry before any size
+ * check, so a small archive holding one huge entry could exhaust memory first.
+ * The declared size is checked first, then the stream is paused at the cap.
+ */
+export function readZipEntryBlob(entry: any, limit: number): Promise<Blob> {
+    const declared = zipEntryDeclaredSize(entry);
+    if (declared !== null && declared > limit) return Promise.reject(new ZipEntryTooLargeError());
+
+    const stream = entry.internalStream('uint8array');
+    const chunks: BlobPart[] = [];
+    let total = 0;
+    return new Promise<Blob>((resolve, reject) => {
+        let settled = false;
+        const fail = (err: Error) => {
+            if (settled) return;
+            settled = true;
+            try {
+                stream.pause();
+            } catch (e) {
+                /* stream already finished */
+            }
+            reject(err);
+        };
+        stream
+            .on('data', (chunk: Uint8Array) => {
+                if (settled) return;
+                total += chunk.length;
+                if (total > limit) {
+                    fail(new ZipEntryTooLargeError());
+                    return;
+                }
+                chunks.push(chunk as unknown as BlobPart);
+            })
+            .on('error', (err: Error) => fail(err))
+            .on('end', () => {
+                if (settled) return;
+                settled = true;
+                resolve(new Blob(chunks));
+            })
+            .resume();
+    });
+}
+
 /**
  * Open an archive and hand its files out a few at a time.
  *
@@ -870,8 +930,15 @@ async function openZipSource(zipFile) {
             const group = entries.slice(i, i + concurrency);
             const results = await Promise.allSettled(
                 group.map(async ({ path, entry }) => {
-                    const blob = await entry.async('blob');
-                    return { blob, path, type: getFileType(path) };
+                    const type = getFileType(path);
+                    const sizeLimit = type === 'pdf' ? state.MAX_FILE_SIZE : state.MAX_DOC_FILE_SIZE;
+                    // Skip oversized entries from their declared size before any
+                    // decompression, then cap the stream as well for archives
+                    // whose header understates the size.
+                    const declared = zipEntryDeclaredSize(entry);
+                    if (declared !== null && declared > sizeLimit) return TOO_LARGE;
+                    const blob = await readZipEntryBlob(entry, sizeLimit);
+                    return { blob, path, type };
                 }),
             );
 
@@ -879,12 +946,22 @@ async function openZipSource(zipFile) {
             let skipped = 0;
             for (const result of results) {
                 if (result.status === 'rejected') {
+                    if (result.reason instanceof ZipEntryTooLargeError) {
+                        skipped++;
+                        updateProgress();
+                        continue;
+                    }
                     zipErrors++;
                     skipped++;
                     updateProgress();
                     continue;
                 }
-                const { blob, path, type } = result.value;
+                if (result.value === TOO_LARGE) {
+                    skipped++;
+                    updateProgress();
+                    continue;
+                }
+                const { blob, path, type } = result.value as { blob: Blob; path: string; type: any };
                 const sizeLimit = type === 'pdf' ? state.MAX_FILE_SIZE : state.MAX_DOC_FILE_SIZE;
                 if (blob.size > sizeLimit) {
                     skipped++;

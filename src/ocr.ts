@@ -1,7 +1,8 @@
 import { state, createKeywordCounts } from './state';
 import * as dom from './dom';
-import { pdfjsLib, KEYWORDS, basePath } from './cross';
+import { pdfjsLib, KEYWORDS } from './cross';
 import { getKeywordRegex, normalizeKeywordMatch } from './keyword-regex';
+import { getDocumentOptions, isPasswordException } from './pdfjs-options';
 
 let ocrEnabled = true;
 
@@ -274,20 +275,22 @@ async function startOcrForFile(url) {
             const response = await fetch(url);
             const arrayBuffer = await response.arrayBuffer();
             const pdfData = new Uint8Array(arrayBuffer);
-            pdfDoc = await pdfjsLib.getDocument({
-                data: pdfData,
-                cMapUrl: basePath + 'cmaps/',
-                cMapPacked: true,
-                standardFontDataUrl: basePath + 'standard_fonts/',
-                isEvalSupported: false,
-                // There is nobody to ask in an OCR batch: fail fast so the
-                // catch path can report the file as skipped, not hang.
-                onPassword: () => null,
-            }).promise;
+            // Shared decoder paths (cmaps, fonts, wasm, iccs) — see pdfjs-options.ts.
+            //
+            // No onPassword handler on purpose: nobody can answer a prompt in an
+            // OCR batch, and a handler that does not call updatePassword makes
+            // pdf.js wait forever. Without one, pdf.js rejects the load with
+            // PasswordException at once and the catch below reports it.
+            pdfDoc = await pdfjsLib.getDocument(getDocumentOptions({ data: pdfData })).promise;
         }
     } catch (err) {
         console.error('[OCR] Failed to load PDF for OCR:', err);
-        failOcr(url, 'OCR could not open ' + (state.docDataCache[url]?.name || 'this document'));
+        const name = state.docDataCache[url]?.name || 'this document';
+        if (isPasswordException(err)) {
+            failOcr(url, 'OCR cannot open password-protected ' + name);
+        } else {
+            failOcr(url, 'OCR could not open ' + name);
+        }
         return;
     }
 

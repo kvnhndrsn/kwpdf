@@ -1,5 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { getFileType, getFileIcon, evictCaches, isLegacyDocFile, LEGACY_DOC_MESSAGE } from '../file-handler';
+import JSZip from 'jszip';
+import {
+    getFileType,
+    getFileIcon,
+    evictCaches,
+    isLegacyDocFile,
+    LEGACY_DOC_MESSAGE,
+    zipEntryDeclaredSize,
+    readZipEntryBlob,
+    ZipEntryTooLargeError,
+} from '../file-handler';
 import { state, dropCachedDocument } from '../state';
 
 describe('dropCachedDocument', () => {
@@ -224,5 +234,47 @@ describe('evictCaches', () => {
         expect(state.docTextCache['doc2']).toBeUndefined();
         expect(state.docTextCache['doc3']).toBeDefined();
         expect(state.totalCacheSize).toBe(2 * 200 * 1024 * 1024);
+    });
+});
+
+describe('ZIP entry size limits', () => {
+    let zip;
+    beforeEach(async () => {
+        const source = new JSZip();
+        source.file('small.pdf', '%PDF-1.4 small');
+        source.file('big.pdf', 'x'.repeat(20000));
+        const bytes = await source.generateAsync({ type: 'nodebuffer' });
+        zip = await JSZip.loadAsync(bytes);
+    });
+
+    it('reads the declared uncompressed size', () => {
+        expect(zipEntryDeclaredSize(zip.file('small.pdf'))).toBeGreaterThan(0);
+        expect(zipEntryDeclaredSize(zip.file('big.pdf'))).toBe(20000);
+        expect(zipEntryDeclaredSize({})).toBeNull();
+    });
+
+    it('rejects an oversized entry from its declared size without decompressing it', async () => {
+        let streamed = false;
+        const fake = {
+            _data: { uncompressedSize: 20000 },
+            internalStream() {
+                streamed = true;
+                throw new Error('must not decompress');
+            },
+        };
+        await expect(readZipEntryBlob(fake, 1000)).rejects.toBeInstanceOf(ZipEntryTooLargeError);
+        expect(streamed).toBe(false);
+        await expect(readZipEntryBlob(zip.file('big.pdf'), 1000)).rejects.toBeInstanceOf(ZipEntryTooLargeError);
+    });
+
+    it('stops a lying header at the byte limit while streaming', async () => {
+        const entry = zip.file('big.pdf');
+        const lying = { _data: { uncompressedSize: 10 }, internalStream: (type) => entry.internalStream(type) };
+        await expect(readZipEntryBlob(lying, 1000)).rejects.toBeInstanceOf(ZipEntryTooLargeError);
+    });
+
+    it('returns the bytes when the entry fits under the limit', async () => {
+        const blob = await readZipEntryBlob(zip.file('small.pdf'), 1000);
+        expect(await blob.text()).toBe('%PDF-1.4 small');
     });
 });

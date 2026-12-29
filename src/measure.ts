@@ -846,6 +846,18 @@ function applyLabelMetrics(el, s) {
     el.style.borderWidth = MEASURE_STYLE.labelBorderWidth * s + 'px';
 }
 
+/**
+ * Put label text into an element as text nodes and `<br>` elements. Label text
+ * can come from stored measurements, so it must never be parsed as HTML.
+ */
+function setLabelText(el, text) {
+    const lines = String(text).split('\n');
+    lines.forEach((line, i) => {
+        if (i > 0) el.appendChild(document.createElement('br'));
+        el.appendChild(document.createTextNode(line));
+    });
+}
+
 /** @param {number} x @param {number} y @param {string} color @param {string} text @param {string} [measId] */
 function createLabel(x, y, color, text, measId) {
     const s = state.currentScale || 1;
@@ -860,7 +872,7 @@ function createLabel(x, y, color, text, measId) {
 
     // Same text as the saved label; the delete control is an overlay so it
     // cannot make the screen label wider than the printed one.
-    lbl.innerHTML = text.replace(/\n/g, '<br>');
+    setLabelText(lbl, text);
     if (measId) {
         lbl.title = text + '\nClick to delete';
         lbl.style.cursor = 'pointer';
@@ -1619,7 +1631,7 @@ function addGhostLabel(layer, x, y, text) {
     lbl.style.left = x + MEASURE_STYLE.labelOffsetX * s + 'px';
     lbl.style.top = y - MEASURE_STYLE.labelOffsetY * s + 'px';
     applyLabelMetrics(lbl, s);
-    lbl.innerHTML = text.replace(/\n/g, '<br>');
+    setLabelText(lbl, text);
     layer.appendChild(lbl);
 }
 

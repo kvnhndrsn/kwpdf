@@ -161,6 +161,9 @@ export function findPageForIndex(charIndex, offsets) {
 }
 
 function computeDocResults(query) {
+    // An empty query builds `\b\b`, a zero-length regex that `exec` never
+    // advances past, looping forever.
+    if (!query) return [];
     const cachedResults = docQueryCache.get(query);
     if (cachedResults) return cachedResults;
 

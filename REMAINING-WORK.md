@@ -84,9 +84,9 @@ cache is worth doing too.
     what keeps each keyword's array in page/text order without a re-sort.
   - `precomputePrefix({ preferredKeyword, budgetMs })` walks pages until the
     first match (or the preferred keyword's first match) and stops *after* that
-    page. If the budget expires with nothing found it falls back to the full
-    `precomputeAllSearches()` — nothing was pushed, so the fallback cannot
-    duplicate anything.
+    page. If the budget expires before landing, the pages already scanned have
+    pushed every keyword's matches, so it finishes the foreground scan from the
+    next page instead of starting over (a second pass would double-count them).
   - `precomputeRemaining()` resumes from the cursor in ≤8 ms slices, yields with
     `setTimeout` (not `requestAnimationFrame`: a hidden tab pauses rAF and would
     leave the document half-indexed), appends to the active search, and finishes
@@ -134,12 +134,15 @@ document parse, no doubled memory, and an automatic main-thread fallback
 - **Assets** (`build.js`): `pdf.renderer.min.mjs` (same package version — pdf.js
   refuses a mismatched renderer), `wasm/` (JPX, JBIG2, ICC, QuickJS) and `iccs/`.
   Since pdf.js 5.0 those decoders load from `wasmUrl`/`iccUrl`.
-- **Config** (`pdf-loader.ts`): `wasmUrl` + `iccUrl` beside the existing
-  `cMapUrl`/`standardFontDataUrl`; no `ownerDocument` and no `styleElement` on
-  the viewer path (either one forces main-thread rendering).
+- **Config** (`pdfjs-options.ts`): one `getDocumentOptions()` helper supplies
+  `cMapUrl`, `standardFontDataUrl`, `wasmUrl` + `iccUrl` to all three
+  `getDocument` call sites (viewer, batch extraction, OCR). No `ownerDocument`
+  and no `styleElement` on the viewer path (either one forces main-thread
+  rendering). OCR passes no `onPassword` handler, so an encrypted file rejects
+  with `PasswordException` at once and is reported instead of hanging.
 - `index.js` sets `GlobalWorkerOptions.rendererSrc`; the file is precached in
   `LOCAL_ASSETS` the same way `pdf.worker.min.mjs` is.
-- `isEvalSupported: false` removed from both `getDocument` calls and both
+- `isEvalSupported: false` removed from every `getDocument` call and the
   comments rewritten: pdf.js 6 has no host `eval`, and document JavaScript only
   runs in its sandboxed QuickJS interpreter (`wasm/quickjs-eval.wasm`) when
   `enableScripting` is on — which this app never enables.
