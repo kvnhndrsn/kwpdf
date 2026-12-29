@@ -48,4 +48,4 @@ Edit `keywords.json` to define your own keyword lists before serving the page.
 
 ## License
 
-MIT — see [LICENSE.md](LICENSE.md).
+GNU Affero General Public License v3.0 (AGPL-3.0) — see [LICENSE.md](LICENSE.md).
