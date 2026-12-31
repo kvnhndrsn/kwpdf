@@ -20,8 +20,12 @@ async function load() {
     // jsdom does not implement showModal/close yet, so stand them in with the
     // open attribute they set in a browser.
     const el = $('passwordDialog');
-    el.showModal = function () { this.open = true; };
-    el.close = function () { this.open = false; };
+    el.showModal = function () {
+        this.open = true;
+    };
+    el.close = function () {
+        this.open = false;
+    };
     // The module resolves everything through getElementById, so a fresh body is
     // enough to get a fresh dialog; the module itself is reset for its listeners.
     return import('../password-prompt');

@@ -826,7 +826,9 @@ function setupLastFolderUI() {
 
 /** CSS Anchor Positioning is not in every browser yet (for example Firefox). */
 function supportsAnchorPositioning() {
-    return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('top', 'anchor(--a bottom)');
+    return (
+        typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('top', 'anchor(--a bottom)')
+    );
 }
 
 /**
