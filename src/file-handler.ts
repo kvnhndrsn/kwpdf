@@ -3,7 +3,8 @@ import * as dom from './dom';
 import { getKeywordRegex, normalizeKeywordMatch } from './keyword-regex';
 import { processTextContentAsync } from './pdf-search';
 import { estimatePagesSize, estimateTextEntrySize } from './cache-size';
-import { fn, pdfjsLib, JSZip, mammoth, KEYWORDS, basePath, whenKeywordsReady } from './cross';
+import { fn, pdfjsLib, JSZip, mammoth, KEYWORDS, whenKeywordsReady } from './cross';
+import { getDocumentOptions, isPasswordException } from './pdfjs-options';
 import { htmlToText } from './html-text';
 import { cacheKey, readStoredText, storePdfText, storeDocxText } from './text-store';
 
@@ -19,9 +20,7 @@ export const LEGACY_DOC_MESSAGE = "Legacy .doc isn't supported \u2014 save it as
  */
 export const PASSWORD_PROTECTED_MESSAGE = 'Skipped (password-protected)';
 
-export function isPasswordException(err) {
-    return err?.name === 'PasswordException';
-}
+export { isPasswordException };
 
 /** Encrypted files skipped in the batch scan currently running. */
 let passwordSkipped = 0;
@@ -323,13 +322,13 @@ export async function extractPdfText(arrayBuffer, fileName, id, file) {
         }
 
         const pdfData = new Uint8Array(arrayBuffer);
-        pdf = await pdfjsLib.getDocument({
-            data: pdfData,
-            ownerDocument: fakeDoc,
-            cMapUrl: basePath + 'cmaps/',
-            cMapPacked: true,
-            standardFontDataUrl: basePath + 'standard_fonts/',
-        }).promise;
+        // Shared decoder paths (cmaps, fonts, wasm, iccs) — see pdfjs-options.ts.
+        pdf = await pdfjsLib.getDocument(
+            getDocumentOptions({
+                data: pdfData,
+                ownerDocument: fakeDoc,
+            }),
+        ).promise;
         const numPages = pdf.numPages;
         const pageTextData = [];
 
@@ -714,6 +713,9 @@ export async function handleDrop(e) {
         state.basePath = '';
         const filesToProcess = [];
         let processedArchive = false;
+        // A ZIP that openZipSource refuses already put its reason in the
+        // status bar; the final "No supported files found" must not hide it.
+        let archiveReported = false;
 
         const viewerMsg = document.getElementById('viewerDropMsg');
         if (viewerMsg) viewerMsg.style.display = 'none';
@@ -722,7 +724,7 @@ export async function handleDrop(e) {
 
         for (const entry of entries) {
             if (entry.isFile && entry.name.toLowerCase().endsWith('.zip')) {
-                dom.statusBar.textContent = 'Unzipping ' + entry.name + '...';
+                dom.statusBar.textContent = 'Opening ZIP ' + entry.name + '...';
                 dom.progressBar.style.width = '0%';
                 try {
                     const zipFile = await new Promise((resolve, reject) => {
@@ -735,8 +737,11 @@ export async function handleDrop(e) {
                     if (zipSource) {
                         processedArchive = true;
                         await processFiles(zipSource);
+                    } else {
+                        archiveReported = true;
                     }
                 } catch (err) {
+                    archiveReported = true;
                     showFileError(entry.name, 'Failed to read zip file: ' + (err.message || err));
                 }
             } else if (entry.isDirectory) {
@@ -762,7 +767,7 @@ export async function handleDrop(e) {
 
         if (filesToProcess.length > 0) {
             processFiles(filesToProcess);
-        } else if (!processedArchive) {
+        } else if (!processedArchive && !archiveReported) {
             dom.statusBar.textContent = 'No supported files found';
             dom.progressBar.style.width = '0%';
         }
@@ -805,6 +810,67 @@ async function traverseFileTree(item, fileList, baseDir = '') {
     }
 }
 
+const TOO_LARGE = Symbol('zip-entry-too-large');
+
+/** Thrown when a ZIP entry would decompress past its size limit. */
+export class ZipEntryTooLargeError extends Error {
+    constructor() {
+        super('ZIP entry too large');
+        this.name = 'ZipEntryTooLargeError';
+    }
+}
+
+/** Declared uncompressed size of a JSZip entry, or null when it is not a number. */
+export function zipEntryDeclaredSize(entry: any): number | null {
+    const size = entry?._data?.uncompressedSize;
+    return typeof size === 'number' && Number.isFinite(size) && size >= 0 ? size : null;
+}
+
+/**
+ * Extract one ZIP entry as a Blob, stopping once the decompressed bytes pass
+ * `limit`. `entry.async('blob')` decompresses the whole entry before any size
+ * check, so a small archive holding one huge entry could exhaust memory first.
+ * The declared size is checked first, then the stream is paused at the cap.
+ */
+export function readZipEntryBlob(entry: any, limit: number): Promise<Blob> {
+    const declared = zipEntryDeclaredSize(entry);
+    if (declared !== null && declared > limit) return Promise.reject(new ZipEntryTooLargeError());
+
+    const stream = entry.internalStream('uint8array');
+    const chunks: BlobPart[] = [];
+    let total = 0;
+    return new Promise<Blob>((resolve, reject) => {
+        let settled = false;
+        const fail = (err: Error) => {
+            if (settled) return;
+            settled = true;
+            try {
+                stream.pause();
+            } catch (e) {
+                /* stream already finished */
+            }
+            reject(err);
+        };
+        stream
+            .on('data', (chunk: Uint8Array) => {
+                if (settled) return;
+                total += chunk.length;
+                if (total > limit) {
+                    fail(new ZipEntryTooLargeError());
+                    return;
+                }
+                chunks.push(chunk as unknown as BlobPart);
+            })
+            .on('error', (err: Error) => fail(err))
+            .on('end', () => {
+                if (settled) return;
+                settled = true;
+                resolve(new Blob(chunks));
+            })
+            .resume();
+    });
+}
+
 /**
  * Open an archive and hand its files out a few at a time.
  *
@@ -815,12 +881,23 @@ async function traverseFileTree(item, fileList, baseDir = '') {
  */
 async function openZipSource(zipFile) {
     if (zipFile.size > state.MAX_ZIP_FILE_SIZE) {
-        showFileError(zipFile.name, 'ZIP too large (' + (zipFile.size / 1024 / 1024).toFixed(1) + ' MB)');
+        showFileError(
+            zipFile.name,
+            'ZIP too large: ' +
+                (zipFile.size / 1024 / 1024).toFixed(1) +
+                ' MB exceeds the ' +
+                Math.round(state.MAX_ZIP_FILE_SIZE / 1024 / 1024) +
+                ' MB limit',
+        );
         return null;
     }
 
     const sizeMB = (zipFile.size / (1024 * 1024)).toFixed(1);
-    dom.statusBar.textContent = sizeMB + ' MB - Unzipping ' + zipFile.name + '...';
+    dom.statusBar.textContent = 'Opening ZIP ' + zipFile.name + ' (' + sizeMB + ' MB)...';
+    dom.progressBar.style.width = '0%';
+    // JSZip reads the whole archive on the main thread. Yield once so the
+    // message above paints before a large ZIP blocks the page for a while.
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     let zip;
     try {
@@ -853,13 +930,27 @@ async function openZipSource(zipFile) {
         return null;
     }
 
+    dom.statusBar.textContent =
+        'Extracting ' + total + ' file' + (total === 1 ? '' : 's') + ' from ' + zipFile.name + ' (' + sizeMB + ' MB)...';
+
     const concurrency = Math.min(navigator.hardwareConcurrency || 4, 8);
     let done = 0;
+    let skippedEntries = 0;
 
-    function updateProgress() {
+    function updateProgress(skipped = false) {
         done++;
+        if (skipped) skippedEntries++;
         const pct = Math.round((done / total) * 100);
-        dom.statusBar.textContent = pct + '% - Unzipping ' + zipFile.name + ': ' + done + '/' + total + ' files';
+        dom.statusBar.textContent =
+            pct +
+            '% - Extracting ' +
+            zipFile.name +
+            ': ' +
+            done +
+            '/' +
+            total +
+            ' files' +
+            (skippedEntries > 0 ? ' (' + skippedEntries + ' skipped)' : '');
         dom.progressBar.style.width = pct + '%';
     }
 
@@ -870,8 +961,15 @@ async function openZipSource(zipFile) {
             const group = entries.slice(i, i + concurrency);
             const results = await Promise.allSettled(
                 group.map(async ({ path, entry }) => {
-                    const blob = await entry.async('blob');
-                    return { blob, path, type: getFileType(path) };
+                    const type = getFileType(path);
+                    const sizeLimit = type === 'pdf' ? state.MAX_FILE_SIZE : state.MAX_DOC_FILE_SIZE;
+                    // Skip oversized entries from their declared size before any
+                    // decompression, then cap the stream as well for archives
+                    // whose header understates the size.
+                    const declared = zipEntryDeclaredSize(entry);
+                    if (declared !== null && declared > sizeLimit) return TOO_LARGE;
+                    const blob = await readZipEntryBlob(entry, sizeLimit);
+                    return { blob, path, type };
                 }),
             );
 
@@ -879,16 +977,26 @@ async function openZipSource(zipFile) {
             let skipped = 0;
             for (const result of results) {
                 if (result.status === 'rejected') {
+                    if (result.reason instanceof ZipEntryTooLargeError) {
+                        skipped++;
+                        updateProgress(true);
+                        continue;
+                    }
                     zipErrors++;
                     skipped++;
-                    updateProgress();
+                    updateProgress(true);
                     continue;
                 }
-                const { blob, path, type } = result.value;
+                if (result.value === TOO_LARGE) {
+                    skipped++;
+                    updateProgress(true);
+                    continue;
+                }
+                const { blob, path, type } = result.value as { blob: Blob; path: string; type: any };
                 const sizeLimit = type === 'pdf' ? state.MAX_FILE_SIZE : state.MAX_DOC_FILE_SIZE;
                 if (blob.size > sizeLimit) {
                     skipped++;
-                    updateProgress();
+                    updateProgress(true);
                     continue;
                 }
                 let mimeType = 'application/pdf';
@@ -902,7 +1010,7 @@ async function openZipSource(zipFile) {
                 } catch (err) {
                     showFileError(path, 'Failed to read entry from ZIP: ' + (err.message || err));
                     skipped++;
-                    updateProgress();
+                    updateProgress(true);
                     continue;
                 }
                 files.push(file);
@@ -948,6 +1056,8 @@ export function initFileHandler() {
 
         const filesToProcess = [];
         let processedArchive = false;
+        // A refused ZIP already reported why; do not overwrite it below.
+        let archiveReported = false;
         const items = Array.from((e.target as HTMLInputElement).files || []);
         const hasZip = items.some((f) => f.name.toLowerCase().endsWith('.zip'));
         const folderName = items.length > 0 ? ((items[0] as any).webkitRelativePath || '').split('/')[0] : '';
@@ -968,8 +1078,11 @@ export function initFileHandler() {
                     if (zipSource) {
                         processedArchive = true;
                         await processFiles(zipSource);
+                    } else {
+                        archiveReported = true;
                     }
                 } catch (err) {
+                    archiveReported = true;
                     showFileError((file as any).name, 'Failed to process ZIP: ' + (err.message || err));
                 }
             } else if (type) {
@@ -980,7 +1093,7 @@ export function initFileHandler() {
 
         if (filesToProcess.length > 0) {
             processFiles(filesToProcess);
-        } else if (!processedArchive) {
+        } else if (!processedArchive && !archiveReported) {
             dom.statusBar.textContent = 'No supported files found';
             dom.progressBar.style.width = '0%';
         }

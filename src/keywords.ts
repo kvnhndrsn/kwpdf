@@ -2,13 +2,16 @@ import { state, createSearchCache } from './state';
 import * as dom from './dom';
 import { clearKeywordRegexCache } from './keyword-regex';
 import { fn, setKeywords, setKeywordLists, setDefaultListName, markKeywordsReady } from './cross';
+import { cancelIndexing } from './pdf-search';
 
 let DEFAULT_LIST_NAME = 'Central Supply-Only';
 // Set when keywords.json could not be fetched or parsed. The app keeps running
 // (documents still open) but every scan would report zero matches, which is the
 // most misleading failure a keyword scanner can have, so it is surfaced.
 let keywordLoadError: string | null = null;
-let KEYWORD_LISTS = {};
+// Null prototype: list names are user text, so `__proto__`/`constructor` must
+// be ordinary keys rather than prototype accessors.
+let KEYWORD_LISTS: Record<string, string[]> = Object.create(null);
 let BUILT_IN_LISTS = [];
 let currentListName = DEFAULT_LIST_NAME;
 let KEYWORDS = [];
@@ -62,7 +65,7 @@ export async function loadKeywords() {
         const response = await fetch('./keywords.json');
         const data = await response.json();
 
-        KEYWORD_LISTS = data.lists || {};
+        KEYWORD_LISTS = Object.assign(Object.create(null), data.lists || {});
         DEFAULT_LIST_NAME = data.defaultList || 'Central Supply-Only';
         BUILT_IN_LISTS = data.builtIn || [];
 
@@ -75,7 +78,7 @@ export async function loadKeywords() {
         keywordLoadError = null;
     } catch (e) {
         console.error('Failed to load keywords.json:', e);
-        KEYWORD_LISTS = {};
+        KEYWORD_LISTS = Object.create(null);
         KEYWORDS = [];
         keywordLoadError = e && e.message ? e.message : String(e);
     }
@@ -90,7 +93,7 @@ function loadCustomLists() {
         const saved = localStorage.getItem('tender_custom_lists');
         if (saved) {
             const custom = JSON.parse(saved);
-            KEYWORD_LISTS = { ...KEYWORD_LISTS, ...custom };
+            KEYWORD_LISTS = Object.assign(Object.create(null), KEYWORD_LISTS, custom);
         }
     } catch (e) {
         console.warn('Failed to parse custom keyword lists from localStorage:', e);
@@ -98,7 +101,7 @@ function loadCustomLists() {
 }
 
 function saveCustomLists() {
-    const custom = {};
+    const custom = Object.create(null);
 
     for (const name of Object.keys(KEYWORD_LISTS)) {
         if (!BUILT_IN_LISTS.includes(name)) {
@@ -154,6 +157,10 @@ export function switchKeywordList(listName) {
  * handler in index.js does.
  */
 function refreshScansAfterKeywordChange() {
+    // Stop any prefix/tail pass still running for the previous list before its
+    // cache is dropped, so it cannot write stale matches back or publish
+    // partial counts over the rescan.
+    cancelIndexing();
     state.searchCache = createSearchCache();
     state.searchDeduplicated = false;
     state.activeKeyword = '';

@@ -29,4 +29,9 @@ describe('htmlToText', () => {
         expect(htmlToText('')).toBe('');
         expect(htmlToText('<p>   </p>')).toBe('');
     });
+
+    it('drops scripts and event handlers before reading text', () => {
+        expect(htmlToText('<p>safe</p><script>alert(1)</script>')).toBe('safe');
+        expect(htmlToText('<p onclick="alert(1)">still text</p>')).toBe('still text');
+    });
 });

@@ -7,13 +7,14 @@ import {
     createKeywordCounts,
 } from './state';
 import * as dom from './dom';
-import { fn, pdfjsLib, basePath } from './cross';
+import { fn, pdfjsLib } from './cross';
 import { evictCaches, getDocTypeFromUrl } from './file-handler';
 import { autoSetScale, autoDetectScale } from './measure';
 import { processTextContentAsync, precomputePrefix, precomputeRemaining } from './pdf-search';
 import { mark as perfMark, measure as perfMeasure } from './perf';
 import { estimatePagesSize } from './cache-size';
 import { cacheKey } from './text-store';
+import { getDocumentOptions } from './pdfjs-options';
 import { requestPassword } from './password-prompt';
 import { errorMessage } from './error-message';
 
@@ -38,6 +39,9 @@ async function rememberContentKey(fileUrl: string, generation: number): Promise<
         if (!key || !isCurrentGeneration(generation) || state.currentDocUrl !== fileUrl) return;
         (doc as any)._rasterKey = key;
         state._rasterKey = key;
+        // Page 1 was painted before the key existed: swap it to its cached
+        // bitmap now if this file has one.
+        void fn.tryApplyCachedRaster?.(1);
     } catch (e) {
         // A cache that cannot be keyed is a cache miss, not a broken document.
     }
@@ -90,14 +94,14 @@ function loadPDF(fileUrl, keyword = '') {
         // destroying the loading task causes is reported as "password required"
         // rather than as a broken PDF.
         let passwordCancelled = false;
+        // The document this load attached, so an error after attachment can
+        // release its pdf.js worker instead of leaking it until the next load.
+        let openedDoc: any = null;
         // True when the prefix stopped on a match and pages remain un-indexed.
         let needsTail = false;
         try {
-            // CMaps and standard font data ship with the build: without them
-            // CJK text and non-embedded standard fonts render as missing
-            // glyphs. wasm/ and iccs/ do the same for JPX/JBIG2 images, ICC
-            // profiles and CMYK conversion, which pdf.js 6 decodes through
-            // WebAssembly — real drawings hit all three.
+            // The shared helper supplies every decoder path (cmaps, standard
+            // fonts, wasm, iccs); see pdfjs-options.ts.
             //
             // There is no isEvalSupported opt-out to set any more: pdf.js 6 has
             // no host eval, and document JavaScript only runs in its sandboxed
@@ -108,14 +112,7 @@ function loadPDF(fileUrl, keyword = '') {
             // one forces pdf.js to render on the main thread instead of in its
             // renderer worker.
             perfMark('pdf:getDocument:start');
-            const loadingTask = pdfjsLib.getDocument({
-                url: fileUrl,
-                cMapUrl: basePath + 'cmaps/',
-                cMapPacked: true,
-                standardFontDataUrl: basePath + 'standard_fonts/',
-                wasmUrl: basePath + 'wasm/',
-                iccUrl: basePath + 'iccs/',
-            });
+            const loadingTask = pdfjsLib.getDocument(getDocumentOptions({ url: fileUrl }));
             // Without this handler pdf.js rejects an encrypted document outright.
             // It calls back again with reason 2 when the password was wrong.
             loadingTask.onPassword = (updatePassword, reason) => {
@@ -149,17 +146,18 @@ function loadPDF(fileUrl, keyword = '') {
             }
 
             state.pdfDoc = doc;
+            openedDoc = doc;
             state.currentDocUrl = fileUrl;
             // The raster cache key belongs to the document and is written when
             // the file is scanned, so it has to follow whichever document is
             // open. Without this the renderer read `state._rasterKey`, found it
             // undefined, and skipped both the cache read and the write.
             state._rasterKey = state.docDataCache[fileUrl]?._rasterKey;
-            // Started here and awaited before the first paint: the raster cache
-            // can only be consulted once the key exists, and page 1 is the page
-            // the cache is for. The hash overlaps with the document parse, so
-            // the wait is usually free.
-            const rasterKeyReady = state._rasterKey ? Promise.resolve() : rememberContentKey(fileUrl, generation);
+            // Hash the file in the background when the scan has not produced the
+            // key yet. The first paint must not wait for a second full read plus
+            // SHA-256 of a large PDF; once the key lands, page 1 is swapped to
+            // its cached bitmap if one exists.
+            if (!state._rasterKey) void rememberContentKey(fileUrl, generation);
             state.totalPages = doc.numPages;
 
             dom.loaderStatus.textContent = 'Setting up ' + state.totalPages + ' pages...';
@@ -172,7 +170,6 @@ function loadPDF(fileUrl, keyword = '') {
             dom.loaderStatus.textContent = 'Rendering first page...';
             dom.loaderProgressFill.style.width = '45%';
             perfMark('pdf:firstRender:start');
-            await rasterKeyReady;
             if (!isCurrentGeneration(generation)) return;
             if (!fn.isPageRendered(1)) await fn.renderPageNow(1);
             perfMeasure('pdf:firstRender', 'pdf:firstRender:start');
@@ -341,6 +338,16 @@ function loadPDF(fileUrl, keyword = '') {
 
             return true;
         } catch (err) {
+            // setupVirtualPages or a later step failed after the document was
+            // attached: release its worker now rather than at the next load.
+            if (openedDoc && state.pdfDoc === openedDoc) {
+                state.pdfDoc = null;
+                try {
+                    openedDoc.loadingTask.destroy();
+                } catch (e) {
+                    /* already torn down */
+                }
+            }
             if (!isCurrentGeneration(generation)) return;
             if (passwordCancelled) {
                 // The document is still selectable in the tree; only this attempt

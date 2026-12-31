@@ -5,6 +5,8 @@
 // paragraphs and breaks both matching and page offsets. Insert a space at every
 // block boundary, then collapse whitespace the way the scanners expect.
 
+import DOMPurify from 'dompurify';
+
 const BLOCK_TAGS = new Set([
     'ADDRESS',
     'ARTICLE',
@@ -48,7 +50,10 @@ export function htmlToText(html: string): string {
     if (!html) return '';
 
     const container = document.createElement('div');
-    container.innerHTML = html;
+    // Sanitise before parsing, like docx-engine does before storing: the input
+    // may be raw Mammoth HTML, and parsing only sanitised markup keeps this
+    // path safe even though the div is detached.
+    container.innerHTML = DOMPurify.sanitize(html, { USE_PROFILES: { html: true } }) as string;
 
     let out = '';
     const walk = (node: Node) => {

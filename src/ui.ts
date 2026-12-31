@@ -70,6 +70,17 @@ export function clearSearch() {
 }
 
 export function clearAllResults() {
+    // Stop an in-flight global search so its late result cannot repopulate the
+    // cleared library or rewrite the status bar.
+    _gsCancelRef.cancelled = true;
+    _gsCancelRef = { cancelled: false };
+    _gsPendingNavigate = 0;
+    _gsPendingUrl = null;
+    if (globalSearchTimer) {
+        clearTimeout(globalSearchTimer);
+        globalSearchTimer = null;
+    }
+
     dom.resultsArea.innerHTML =
         '<div class="drop-zone-empty"><div class="drop-zone-empty-icon"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 4L24 32M24 4L16 12M24 4L32 12"/><path d="M8 28L8 40C8 41.1 8.9 42 10 42L38 42C39.1 42 40 41.1 40 40L40 28"/></svg></div><h2 class="drop-zone-empty-title">Drop files to begin scanning</h2><p class="drop-zone-empty-text">PDF &middot; DOCX &middot; ZIP &mdash; any folder or archive</p></div>';
 

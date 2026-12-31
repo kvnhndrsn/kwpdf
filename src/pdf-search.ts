@@ -205,13 +205,26 @@ const TAIL_EMIT_MS = 200;
 /** Background indexing state for the open document. */
 interface PrecomputeCursor {
     generation: number;
+    /** Index run that produced this cursor; a cancel or newer run voids it. */
+    token: number;
     /** Next page to scan from its first character. */
     nextPage: number;
     /** Canonical spelling of an explicitly requested keyword, or ''. */
     preferred: string;
 }
 let precomputeCursor: PrecomputeCursor | null = null;
-let tailRunning = false;
+// Token of the tail that currently owns the background pass. Keyed by run
+// token rather than a boolean so a tail from a previous document or a
+// cancelled run cannot block (or finish) the next one.
+let tailToken: number | null = null;
+// Every new index run claims a fresh token; `cancelIndexing()` bumps it too.
+// A run whose token no longer matches stops at its next check.
+let indexRunToken = 0;
+
+/** True while run `token` is still active and belongs to the current document. */
+function isActiveIndexRun(token: number, generation: number): boolean {
+    return token === indexRunToken && isCurrentGeneration(generation);
+}
 let activeSearchDirty = false;
 // Memoised flattening of every keyword's matches, invalidated whenever the
 // cache changes size or the document does.
@@ -232,12 +245,16 @@ let allKeywordCache: { source: any; signature: string; results: any[] } | null =
  * can append the ones belonging to the active search without re-reading the
  * cache.
  */
-async function scanPage(pageNum: number, generation: number): Promise<Array<{ keyword: string; result: any }>> {
+async function scanPage(
+    pageNum: number,
+    generation: number,
+    token: number,
+): Promise<Array<{ keyword: string; result: any }>> {
     const cached = state.textPageCache[pageNum];
     if (!cached) return [];
 
     if (!cached.items) await fetchPageItems(pageNum);
-    if (!isCurrentGeneration(generation)) return [];
+    if (!isActiveIndexRun(token, generation)) return [];
     const textItems = cached.items;
     if (!textItems || textItems.length === 0) return [];
 
@@ -344,6 +361,21 @@ function setIndexingFlag(on: boolean): void {
     else total.removeAttribute('title');
 }
 
+/**
+ * Scan pages `startPage..totalPages` in the foreground, then publish the
+ * finished index. Pages before `startPage` must already have pushed their
+ * matches for this run, or their matches would be missing.
+ */
+async function scanPagesFrom(startPage: number, generation: number, token: number): Promise<void> {
+    for (let pageNum = startPage; pageNum <= state.totalPages; pageNum++) {
+        await scanPage(pageNum, generation, token);
+        if (!isActiveIndexRun(token, generation)) return;
+    }
+
+    if (!isActiveIndexRun(token, generation)) return;
+    finishIndexing();
+}
+
 /** Full scan. Unchanged behaviour; it is the fallback when the prefix cannot help. */
 export async function precomputeAllSearches() {
     if (state.searchDeduplicated) return;
@@ -356,15 +388,10 @@ export async function precomputeAllSearches() {
     }
 
     const generation = state.docGeneration;
+    const runToken = ++indexRunToken;
     precomputeCursor = null;
 
-    for (let pageNum = 1; pageNum <= state.totalPages; pageNum++) {
-        await scanPage(pageNum, generation);
-        if (!isCurrentGeneration(generation)) return;
-    }
-
-    if (!isCurrentGeneration(generation)) return;
-    finishIndexing();
+    await scanPagesFrom(1, generation, runToken);
 }
 
 /**
@@ -395,6 +422,7 @@ export async function precomputePrefix(
     }
 
     const generation = state.docGeneration;
+    const runToken = ++indexRunToken;
     precomputeCursor = null;
 
     // Resolve the requested keyword to the spelling the cache will use, so
@@ -408,9 +436,11 @@ export async function precomputePrefix(
     const started = nowMs();
     setIndexingFlag(true);
 
+    let scannedThrough = 0;
     for (let pageNum = 1; pageNum <= state.totalPages; pageNum++) {
-        const pushed = await scanPage(pageNum, generation);
-        if (!isCurrentGeneration(generation)) return { needsTail: false };
+        const pushed = await scanPage(pageNum, generation, runToken);
+        if (!isActiveIndexRun(runToken, generation)) return { needsTail: false };
+        scannedThrough = pageNum;
 
         const landed = preferred ? pushed.some((p) => p.keyword === preferred) : pushed.length > 0;
 
@@ -419,17 +449,18 @@ export async function precomputePrefix(
                 finishIndexing();
                 return { needsTail: false };
             }
-            precomputeCursor = { generation, nextPage: pageNum + 1, preferred };
+            precomputeCursor = { generation, token: runToken, nextPage: pageNum + 1, preferred };
             return { needsTail: true };
         }
 
-        // Nothing to land on yet and the budget is gone: only the full scan can
-        // tell a no-match document from a slow one. Nothing was pushed, so it
-        // cannot duplicate a match.
+        // Nothing to land on yet and the budget is gone: only a full scan can
+        // tell a no-match document from a slow one. Pages 1..pageNum already
+        // pushed every keyword's matches, so continue at the next page. Starting
+        // over would count those matches twice.
         if (nowMs() - started > budgetMs) break;
     }
 
-    await precomputeAllSearches();
+    await scanPagesFrom(scannedThrough + 1, generation, runToken);
     return { needsTail: false };
 }
 
@@ -442,15 +473,20 @@ export async function precomputePrefix(
  */
 export async function precomputeRemaining(): Promise<void> {
     const cursor = precomputeCursor;
-    if (!cursor || tailRunning || state.searchDeduplicated) return;
+    if (!cursor || state.searchDeduplicated) return;
 
-    const generation = cursor.generation;
-    if (!isCurrentGeneration(generation)) {
+    const { generation, token } = cursor;
+    if (!isActiveIndexRun(token, generation)) {
         precomputeCursor = null;
         return;
     }
 
-    tailRunning = true;
+    // This run's tail is already going. A tail from an older run may still be
+    // unwinding its last await; it stops on its next check and must not block
+    // this one.
+    if (tailToken === token) return;
+
+    tailToken = token;
     precomputeCursor = null;
     let lastEmit = nowMs();
 
@@ -459,12 +495,12 @@ export async function precomputeRemaining(): Promise<void> {
             const sliceStart = nowMs();
             while (cursor.nextPage <= state.totalPages && nowMs() - sliceStart < TAIL_SLICE_MS) {
                 const pageNum = cursor.nextPage++;
-                const pushed = await scanPage(pageNum, generation);
-                if (!isCurrentGeneration(generation)) return;
+                const pushed = await scanPage(pageNum, generation, token);
+                if (!isActiveIndexRun(token, generation)) return;
                 appendTailResults(pushed);
             }
 
-            if (!isCurrentGeneration(generation)) return;
+            if (!isActiveIndexRun(token, generation)) return;
 
             if (nowMs() - lastEmit >= TAIL_EMIT_MS) {
                 lastEmit = nowMs();
@@ -474,19 +510,34 @@ export async function precomputeRemaining(): Promise<void> {
             await new Promise<void>((resolve) => setTimeout(resolve, 0));
         }
 
-        if (!isCurrentGeneration(generation)) return;
+        if (!isActiveIndexRun(token, generation)) return;
         finishIndexing();
     } finally {
-        tailRunning = false;
+        // Only clear ownership if no newer run has taken it over.
+        if (tailToken === token) tailToken = null;
     }
+}
+
+/**
+ * Abandon the index currently running for the open document. The running tail
+ * stops at its next check instead of appending into a cache that was cleared
+ * for a new keyword list, and it will not call `finishIndexing()`.
+ */
+export function cancelIndexing(): void {
+    indexRunToken++;
+    precomputeCursor = null;
+    tailToken = null;
+    activeSearchDirty = false;
+    setIndexingFlag(false);
 }
 
 /** True while the background pass for the open document is still running. */
 export function isIndexing(): boolean {
-    return tailRunning || !!precomputeCursor;
+    return (tailToken !== null && tailToken === indexRunToken) || !!precomputeCursor;
 }
 
 async function computeSearchForQuery(query) {
+    if (!query) return;
     if (state.searchCache[query] !== undefined) return;
     if (state.searchDeduplicated) return;
 
