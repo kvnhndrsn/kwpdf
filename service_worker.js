@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kwpdf-235a09bf';
+const CACHE_NAME = 'kwpdf-0f00a8ac';
 const NETWORK_FIRST = ['/index.html', '/style.css', '/bundle.js'];
 const LOCAL_ASSETS = [
     // Precached so every versioned cache holds a copy of the app shell. Besides
@@ -29,8 +29,8 @@ const LOCAL_ASSETS = [
     // hash (worker-pool.js, ocr.ts), and a cache hit needs an exact URL, so the
     // precached entry carries the same query — that is what makes a rebuilt
     // worker script impossible to serve from an older cache.
-    './utils/doc_processor_worker.js?h=235a09bf',
-    './utils/ocr_worker.js?h=235a09bf',
+    './utils/doc_processor_worker.js?h=0f00a8ac',
+    './utils/ocr_worker.js?h=0f00a8ac',
 ];
 
 self.addEventListener('install', (event) => {

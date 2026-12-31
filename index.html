@@ -89,69 +89,51 @@
 <div class="viewer-container">
     <div class="viewer-toolbar">
         <div class="toolbar-section toolbar-zoom">
-            <div class="toolbar-row">
-                <button id="zoomOutBtn" title="Zoom Out (Ctrl+-)" aria-label="Zoom Out (Ctrl+-)">-</button>
-                <span class="zoom-level" id="zoomLevel">100%</span>
-                <button id="zoomInBtn" title="Zoom In (Ctrl++)" aria-label="Zoom In (Ctrl++)">+</button>
-            </div>
-            <div class="toolbar-row">
-                <button id="zoomActualBtn" title="Actual Size" aria-label="Actual Size">1:1</button>
-                <button id="zoomFitBtn" title="Fit Width" aria-label="Fit Width">Fit</button>
-            </div>
+            <button id="zoomOutBtn" title="Zoom Out (Ctrl+-)" aria-label="Zoom Out (Ctrl+-)">-</button>
+            <span class="zoom-level" id="zoomLevel">100%</span>
+            <button id="zoomInBtn" title="Zoom In (Ctrl++)" aria-label="Zoom In (Ctrl++)">+</button>
+            <button id="zoomFitBtn" title="Fit Width" aria-label="Fit Width">Fit</button>
+            <button id="zoomActualBtn" title="Actual Size" aria-label="Actual Size">1:1</button>
         </div>
         <div class="toolbar-section toolbar-page">
-            <div class="toolbar-row">
-                <input type="number" class="page-input small" id="pageInput" min="1" placeholder="0" title="Go to page (G)">
-                <span class="dim">/ <span id="pageTotal">0</span></span>
-            </div>
-            <div class="toolbar-row">
-                <button id="prevPageBtn" title="Previous page" aria-label="Previous page">&#8592;</button>
-                <button id="nextPageBtn" title="Next page" aria-label="Next page">&#8594;</button>
-            </div>
+            <button id="prevPageBtn" title="Previous page" aria-label="Previous page">&#8592;</button>
+            <input type="number" class="page-input small" id="pageInput" min="1" placeholder="0" title="Go to page (G)">
+            <span class="dim">/ <span id="pageTotal">0</span></span>
+            <button id="nextPageBtn" title="Next page" aria-label="Next page">&#8594;</button>
         </div>
         <div class="toolbar-section toolbar-keyword" id="navGroup">
-            <div class="toolbar-row">
-                <select class="keyword-select small" id="keywordSelect" title="Keyword"></select>
-                <button id="findPrevBtn" title="Previous match" aria-label="Previous match">&#8592;</button>
-                <button id="findNextBtn" title="Next match" aria-label="Next match">&#8594;</button>
-                <button id="clearSearchBtn" class="nav-clear" title="Clear search" aria-label="Clear search">&#10005;</button>
+            <select class="keyword-select small" id="keywordSelect" title="Keyword"></select>
+            <button id="findPrevBtn" title="Previous match" aria-label="Previous match">&#8592;</button>
+            <button id="findNextBtn" title="Next match" aria-label="Next match">&#8594;</button>
+            <button id="clearSearchBtn" class="nav-clear" title="Clear search" aria-label="Clear search">&#10005;</button>
+            <span class="separator" id="navSep" style="display:none;">|</span>
+            <div class="search-input-wrapper">
+                <span class="search-icon" aria-hidden="true">&#8981;</span>
+                <input type="text" id="inlineSearchInput" class="inline-search-input" placeholder="Find in this file" title="Find in this file (Ctrl+F)" autocomplete="off">
+                <button id="inlineSearchClear" class="inline-search-clear" title="Clear search" aria-label="Clear search" tabindex="-1">&#10005;</button>
             </div>
-            <div class="toolbar-row">
-                <div class="search-input-wrapper">
-                    <span class="search-icon">&#8981;</span>
-                    <input type="text" id="inlineSearchInput" class="inline-search-input" placeholder="Find..." title="Search (Ctrl+F)" autocomplete="off">
-                    <button id="inlineSearchClear" class="inline-search-clear" title="Clear search" aria-label="Clear search" tabindex="-1">&#10005;</button>
-                </div>
-                <span class="separator" id="navSep" style="display:none;">|</span>
-                <input type="number" class="match-input small" id="matchInput" min="1" placeholder="0" title="Go to match number">
-                <span class="dim">/ <span id="matchTotal">0</span></span>
-            </div>
+            <input type="number" class="match-input small" id="matchInput" min="1" placeholder="0" title="Go to match number">
+            <span class="dim">/ <span id="matchTotal">0</span></span>
         </div>
-        <div class="toolbar-section toolbar-measure" id="measureSection">
-            <div class="toolbar-row">
-                <button id="calibrateScaleBtn" title="Calibrate scale (click two points on a known dimension)" aria-label="Calibrate scale (click two points on a known dimension)">&#9878;</button>
-                <input type="text" class="scale-input small" id="scaleInput" value="1:100" placeholder="1:XXX" title="Scale 1:X">
-                <button id="clearMeasureBtn" title="Clear measurements for this document" aria-label="Clear measurements for this document">&#10005;</button>
-                <button id="savePdfBtn" title="Save PDF with measurements" aria-label="Save PDF with measurements">&#8681;</button>
-            </div>
-            <div class="toolbar-row">
-                <button id="measureDistBtn" title="Measure distance" aria-label="Measure distance">&#8597;</button>
-                <button id="measurePerimBtn" title="Polyline (click points, dbl-click/Enter to finish)" aria-label="Polyline (click points, dbl-click/Enter to finish)">&#8629;</button>
-                <button id="measureAreaBtn" title="Area (click points, dbl-click/Enter to close)" aria-label="Area (click points, dbl-click/Enter to close)">&#9633;</button>
-                <button id="measureCalloutBtn" title="Detail callout (click the detail, then the bubble position)" aria-label="Detail callout (click the detail, then the bubble position)">
-                    <svg viewBox="0 0 16 15" width="12" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
-                        <rect x="1" y="1" width="14" height="9" rx="2.5"/>
-                        <path d="M4.5 10v4l3.5-3.4"/>
-                    </svg>
-                </button>
-                <button id="savePageBtn" title="Save this page with its measurements" aria-label="Save this page with its measurements">
-                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M3.5 1.5h6l3 3v10h-9z"/>
-                        <path d="M9.5 1.5v3h3"/>
-                        <path d="M8 7.5v4M6.5 10 8 11.5 9.5 10"/>
-                    </svg>
-                    <span class="btn-label">Save page</span>
-                </button>
+        <div class="toolbar-menu toolbar-section toolbar-measure" id="measureSection">
+            <button id="measureMenuBtn" class="toolbar-menu-toggle" popovertarget="measureMenuList" aria-haspopup="true" aria-expanded="false" title="Measurement tools">
+                Measure
+                <span class="menu-caret" aria-hidden="true"></span>
+            </button>
+            <div class="toolbar-menu-list" id="measureMenuList" popover>
+                <label class="measure-menu-field" for="scaleInput">Scale
+                    <input type="text" class="scale-input" id="scaleInput" value="1:100" placeholder="1:XXX" title="Scale 1:X">
+                </label>
+                <button id="calibrateScaleBtn" title="Calibrate scale (click two points on a known dimension)">Calibrate scale</button>
+                <button id="measureDistBtn" title="Measure distance">Distance</button>
+                <button id="measurePerimBtn" title="Polyline (click points, dbl-click/Enter to finish)">Polyline</button>
+                <button id="measureAreaBtn" title="Area (click points, dbl-click/Enter to close)">Area</button>
+                <button id="measureCalloutBtn" title="Detail callout (click the detail, then the bubble position)">Detail callout</button>
+                <div class="measure-menu-divider" role="separator"></div>
+                <button id="savePageBtn" title="Save this page with its measurements">Save page</button>
+                <button id="savePdfBtn" title="Save PDF with measurements">Save PDF</button>
+                <div class="measure-menu-divider" role="separator"></div>
+                <button id="clearMeasureBtn" title="Clear measurements for this document">Clear measurements</button>
             </div>
         </div>
     </div>
@@ -224,7 +206,7 @@
     </div>
 </div>
 
-<div id="passwordDialog">
+<dialog id="passwordDialog" class="modal-dialog">
     <div class="modal">
         <h3>Password required</h3>
         <p class="modal-text" id="passwordFileName"></p>
@@ -232,21 +214,21 @@
         <p class="modal-error" id="passwordError" style="display:none;"></p>
         <div class="modal-footer">
             <button id="passwordCancelBtn" class="btn-action" style="flex:none; width:100px;">Cancel</button>
-            <button id="passwordOpenBtn" class="btn-action" style="flex:none; width:80px; background:var(--accent); color:white; border:none;">Open</button>
+            <button id="passwordOpenBtn" class="btn-action" style="flex:none; width:80px; background:var(--accent); color:var(--on-accent); border:none;">Open</button>
         </div>
     </div>
-</div>
+</dialog>
 
-<div id="newListDialog">
+<dialog id="newListDialog" class="modal-dialog">
     <div class="modal">
         <h3>New Keyword List</h3>
         <input type="text" id="newListName" placeholder="List name">
         <div class="modal-footer">
             <button id="hideNewListBtn" class="btn-action" style="flex:none; width:100px;">Cancel</button>
-            <button id="createNewListBtn" class="btn-action" style="flex:none; width:80px; background:var(--accent); color:white; border:none;">Create</button>
+            <button id="createNewListBtn" class="btn-action" style="flex:none; width:80px; background:var(--accent); color:var(--on-accent); border:none;">Create</button>
         </div>
     </div>
-</div>
+</dialog>
 
     <script src="bundle.js"></script>
 </body>
