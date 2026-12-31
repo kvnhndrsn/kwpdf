@@ -244,6 +244,10 @@ function trapFocus(modal, focusAfterClosed) {
     first?.focus();
 
     function handler(e) {
+        // A native dialog opens on top of the keyword menu and owns Escape and
+        // Tab itself. Ignore keys while it is open so focus stays in the dialog
+        // and the menu behind it stays open.
+        if (document.querySelector('dialog[open]')) return;
         if (e.key === 'Escape') {
             if (modal === dom.keywordMenu) {
                 toggleKeywordManager();
@@ -310,6 +314,8 @@ export function toggleKeywordManager(e?) {
 }
 
 function closeKeywordMenuOnClickOutside(e) {
+    // Clicks inside a modal dialog belong to that dialog, not to the menu behind it.
+    if ((e.target as Element)?.closest?.('dialog')) return;
     const menu = dom.keywordMenu;
     if (!menu || !menu.classList.contains('visible')) {
         document.removeEventListener('click', closeKeywordMenuOnClickOutside);

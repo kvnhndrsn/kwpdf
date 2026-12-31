@@ -1072,6 +1072,9 @@ export function setupEventListeners() {
     );
 
     document.addEventListener('keydown', (e) => {
+        // A native modal dialog handles its own keys; shortcuts must not act on
+        // the page behind it.
+        if (document.querySelector('dialog[open]')) return;
         if (e.ctrlKey && (e.key === '+' || e.key === '=')) {
             e.preventDefault();
             zoomIn();
