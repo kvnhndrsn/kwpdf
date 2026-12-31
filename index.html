@@ -116,11 +116,11 @@
             <span class="dim">/ <span id="matchTotal">0</span></span>
         </div>
         <div class="toolbar-menu toolbar-section toolbar-measure" id="measureSection">
-            <button id="measureMenuBtn" class="toolbar-menu-toggle" aria-haspopup="true" aria-expanded="false" title="Measurement tools">
+            <button id="measureMenuBtn" class="toolbar-menu-toggle" popovertarget="measureMenuList" aria-haspopup="true" aria-expanded="false" title="Measurement tools">
                 Measure
                 <span class="menu-caret" aria-hidden="true"></span>
             </button>
-            <div class="toolbar-menu-list" id="measureMenuList">
+            <div class="toolbar-menu-list" id="measureMenuList" popover>
                 <label class="measure-menu-field" for="scaleInput">Scale
                     <input type="text" class="scale-input" id="scaleInput" value="1:100" placeholder="1:XXX" title="Scale 1:X">
                 </label>
@@ -206,7 +206,7 @@
     </div>
 </div>
 
-<div id="passwordDialog">
+<dialog id="passwordDialog" class="modal-dialog">
     <div class="modal">
         <h3>Password required</h3>
         <p class="modal-text" id="passwordFileName"></p>
@@ -217,9 +217,9 @@
             <button id="passwordOpenBtn" class="btn-action" style="flex:none; width:80px; background:var(--accent); color:var(--on-accent); border:none;">Open</button>
         </div>
     </div>
-</div>
+</dialog>
 
-<div id="newListDialog">
+<dialog id="newListDialog" class="modal-dialog">
     <div class="modal">
         <h3>New Keyword List</h3>
         <input type="text" id="newListName" placeholder="List name">
@@ -228,7 +228,7 @@
             <button id="createNewListBtn" class="btn-action" style="flex:none; width:80px; background:var(--accent); color:var(--on-accent); border:none;">Create</button>
         </div>
     </div>
-</div>
+</dialog>
 
     <script src="dist/bundle.js"></script>
 </body>

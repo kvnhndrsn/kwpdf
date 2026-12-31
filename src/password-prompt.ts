@@ -15,7 +15,7 @@ let wired = false;
 
 function elements() {
     return {
-        dialog: document.getElementById('passwordDialog'),
+        dialog: document.getElementById('passwordDialog') as HTMLDialogElement | null,
         fileName: document.getElementById('passwordFileName'),
         input: document.getElementById('passwordInput') as HTMLInputElement | null,
         error: document.getElementById('passwordError'),
@@ -27,7 +27,7 @@ function elements() {
 function finish(value: string | null) {
     const resolve = pendingResolve;
     pendingResolve = null;
-    elements().dialog?.classList.remove('show');
+    elements().dialog?.close();
     if (resolve) resolve(value);
 }
 
@@ -56,6 +56,11 @@ function wire() {
     dialog?.addEventListener('click', (e) => {
         if (e.target === dialog) finish(null);
     });
+    // Escape closes a native dialog through the cancel event.
+    dialog?.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        finish(null);
+    });
 }
 
 /**
@@ -77,7 +82,7 @@ export function requestPassword(fileName: string, incorrect = false): Promise<st
         error.style.display = incorrect ? '' : 'none';
     }
     input.value = '';
-    dialog.classList.add('show');
+    if (!dialog.open) dialog.showModal();
     input.focus();
 
     return new Promise<string | null>((resolve) => {

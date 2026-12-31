@@ -34,7 +34,7 @@ export let kwImportBtn: HTMLElement | null = null;
 export let kwCancelBtn: HTMLElement | null = null;
 export let kwSaveBtn: HTMLElement | null = null;
 export let keywordListSelect: HTMLSelectElement | null = null;
-export let newListDialog: HTMLElement | null = null;
+export let newListDialog: HTMLDialogElement | null = null;
 export let newListName: HTMLInputElement | null = null;
 export let hideNewListBtn: HTMLElement | null = null;
 export let createNewListBtn: HTMLElement | null = null;
@@ -113,7 +113,7 @@ export function init(): void {
     kwCancelBtn = document.getElementById('kwCancelBtn');
     kwSaveBtn = document.getElementById('kwSaveBtn');
     keywordListSelect = document.getElementById('keywordListSelect') as HTMLSelectElement | null;
-    newListDialog = document.getElementById('newListDialog');
+    newListDialog = document.getElementById('newListDialog') as HTMLDialogElement | null;
     newListName = document.getElementById('newListName') as HTMLInputElement | null;
     hideNewListBtn = document.getElementById('hideNewListBtn');
     createNewListBtn = document.getElementById('createNewListBtn');

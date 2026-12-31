@@ -824,13 +824,60 @@ function setupLastFolderUI() {
     });
 }
 
+/** CSS Anchor Positioning is not in every browser yet (for example Firefox). */
+function supportsAnchorPositioning() {
+    return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('top', 'anchor(--a bottom)');
+}
+
 /**
  * Wire a toolbar popover: the toggle opens it, and an outside click, Escape or
  * choosing one of its items closes it. The items stay in the DOM while the menu
  * is closed, so the disabled flags `updateToolbarState()` sets still apply.
+ * A menu with the `popover` attribute uses the browser's native popover
+ * behavior, so only the ARIA state and close-on-pick remain here.
+ * Without CSS Anchor Positioning the menu is placed under its button in JS.
  */
 function setupToolbarMenu(toggle: HTMLElement | null, menu: HTMLElement | null) {
     if (!toggle || !menu) return;
+    if (menu.hasAttribute('popover')) {
+        let fallbackReposition: (() => void) | null = null;
+        const stopFallback = () => {
+            if (!fallbackReposition) return;
+            window.removeEventListener('resize', fallbackReposition);
+            window.removeEventListener('scroll', fallbackReposition, true);
+            fallbackReposition = null;
+        };
+        const placeFallback = () => {
+            if (!menu.matches(':popover-open')) return;
+            const rect = toggle.getBoundingClientRect();
+            const width = menu.offsetWidth;
+            const maxLeft = Math.max(8, window.innerWidth - width - 8);
+            // The CSS margin adds the 6px gap under the button.
+            menu.style.top = Math.round(rect.bottom) + 'px';
+            menu.style.right = 'auto';
+            menu.style.left = Math.round(Math.max(8, Math.min(rect.right - width, maxLeft))) + 'px';
+        };
+        menu.addEventListener('toggle', (e: Event) => {
+            const open = (e as ToggleEvent).newState === 'open';
+            toggle.setAttribute('aria-expanded', String(open));
+            if (open && !supportsAnchorPositioning()) {
+                placeFallback();
+                if (!fallbackReposition) {
+                    fallbackReposition = placeFallback;
+                    window.addEventListener('resize', fallbackReposition);
+                    window.addEventListener('scroll', fallbackReposition, true);
+                }
+            } else {
+                stopFallback();
+            }
+        });
+        menu.addEventListener('click', (e: Event) => {
+            if ((e.target as HTMLElement).closest('button') && menu.matches(':popover-open')) {
+                menu.hidePopover();
+            }
+        });
+        return;
+    }
     const wrap = toggle.parentElement as HTMLElement;
     const setOpen = (open: boolean) => {
         wrap.classList.toggle('open', open);

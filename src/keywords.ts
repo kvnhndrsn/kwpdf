@@ -339,54 +339,18 @@ function loadListIntoEditor() {
 function showNewListDialog() {
     const dialog = dom.newListDialog;
     if (!dialog) return;
-    dialog.classList.add('show');
     if (dom.newListName) {
         dom.newListName.value = '';
     }
-
-    const focusable = getFocusable(dialog);
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-
+    if (!dialog.open) dialog.showModal();
     dom.newListName?.focus();
-
-    function handler(e) {
-        if (e.key === 'Escape') {
-            hideNewListDialog();
-            return;
-        }
-        if (e.key !== 'Tab') return;
-        if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first?.focus();
-        }
-    }
-
-    function backdrop(e) {
-        if (e.target === dialog) hideNewListDialog();
-    }
-
-    document.addEventListener('keydown', handler);
-    dialog.addEventListener('click', backdrop);
-
-    (dialog as any)._trapCleanup = () => {
-        document.removeEventListener('keydown', handler);
-        dialog.removeEventListener('click', backdrop);
-        dom.kwListSelector?.focus();
-    };
 }
 
 function hideNewListDialog() {
     const dialog = dom.newListDialog;
     if (!dialog) return;
-    dialog.classList.remove('show');
-    if (typeof (dialog as any)._trapCleanup === 'function') {
-        (dialog as any)._trapCleanup();
-        delete (dialog as any)._trapCleanup;
-    }
+    if (dialog.open) dialog.close();
+    dom.kwListSelector?.focus();
 }
 
 function createNewList() {
@@ -531,6 +495,14 @@ export function setupKeywordManager() {
     dom.createNewListBtn?.addEventListener('click', createNewList);
     dom.newListName?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') createNewList();
+    });
+    // Native dialog: Escape fires cancel, and a click on the backdrop targets the dialog itself.
+    dom.newListDialog?.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        hideNewListDialog();
+    });
+    dom.newListDialog?.addEventListener('click', (e) => {
+        if (e.target === dom.newListDialog) hideNewListDialog();
     });
 }
 

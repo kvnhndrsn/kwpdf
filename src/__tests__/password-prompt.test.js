@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const MARKUP = `
-<div id="passwordDialog">
+<dialog id="passwordDialog">
     <div class="modal">
         <p id="passwordFileName"></p>
         <input type="password" id="passwordInput">
@@ -10,13 +10,18 @@ const MARKUP = `
         <button id="passwordOpenBtn">Open</button>
         <button id="passwordCancelBtn">Cancel</button>
     </div>
-</div>`;
+</dialog>`;
 
 const $ = (id) => document.getElementById(id);
 
 async function load() {
     vi.resetModules();
     document.body.innerHTML = MARKUP;
+    // jsdom does not implement showModal/close yet, so stand them in with the
+    // open attribute they set in a browser.
+    const el = $('passwordDialog');
+    el.showModal = function () { this.open = true; };
+    el.close = function () { this.open = false; };
     // The module resolves everything through getElementById, so a fresh body is
     // enough to get a fresh dialog; the module itself is reset for its listeners.
     return import('../password-prompt');
@@ -33,14 +38,14 @@ describe('requestPassword', () => {
         const { requestPassword } = await load();
 
         const answer = requestPassword('locked.pdf');
-        expect(dialog().classList.contains('show')).toBe(true);
+        expect(dialog().open).toBe(true);
         expect($('passwordFileName').textContent).toBe('locked.pdf');
 
         $('passwordInput').value = 'hunter2';
         $('passwordOpenBtn').click();
 
         await expect(answer).resolves.toBe('hunter2');
-        expect(dialog().classList.contains('show')).toBe(false);
+        expect(dialog().open).toBe(false);
     });
 
     it('submits on Enter and ignores an empty password', async () => {
@@ -48,7 +53,7 @@ describe('requestPassword', () => {
         const answer = requestPassword('locked.pdf');
 
         $('passwordInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        expect(dialog().classList.contains('show')).toBe(true);
+        expect(dialog().open).toBe(true);
 
         $('passwordInput').value = 'secret';
         $('passwordInput').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -63,7 +68,7 @@ describe('requestPassword', () => {
         $('passwordCancelBtn').click();
 
         await expect(answer).resolves.toBeNull();
-        expect(dialog().classList.contains('show')).toBe(false);
+        expect(dialog().open).toBe(false);
     });
 
     it('reports a wrong password on the retry and clears it otherwise', async () => {
