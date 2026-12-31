@@ -11,8 +11,7 @@ describe('dropping an oversized ZIP', () => {
     beforeEach(() => {
         savedMax = state.MAX_ZIP_FILE_SIZE;
         savedBase = state.basePath;
-        document.body.innerHTML =
-            '<div id="statusBar"></div><div id="progressBarFill"></div><div id="results"></div>';
+        document.body.innerHTML = '<div id="statusBar"></div><div id="progressBarFill"></div><div id="results"></div>';
         dom.init();
     });
 

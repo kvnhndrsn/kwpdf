@@ -931,7 +931,15 @@ async function openZipSource(zipFile) {
     }
 
     dom.statusBar.textContent =
-        'Extracting ' + total + ' file' + (total === 1 ? '' : 's') + ' from ' + zipFile.name + ' (' + sizeMB + ' MB)...';
+        'Extracting ' +
+        total +
+        ' file' +
+        (total === 1 ? '' : 's') +
+        ' from ' +
+        zipFile.name +
+        ' (' +
+        sizeMB +
+        ' MB)...';
 
     const concurrency = Math.min(navigator.hardwareConcurrency || 4, 8);
     let done = 0;
