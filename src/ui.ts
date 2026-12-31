@@ -884,6 +884,7 @@ export function setupEventListeners() {
     dom.mobileToggleBtn?.addEventListener('click', toggleMobileSidebar);
     setupToolbarMenu(dom.zoomMenuBtn, dom.zoomMenu);
     setupToolbarMenu(dom.moreMenuBtn, dom.moreMenu);
+    setupToolbarMenu(document.getElementById('measureMenuBtn'), document.getElementById('measureMenuList'));
 
     /* Settings menu buttons */
     dom.settingsKwBtn?.addEventListener('click', () => {
